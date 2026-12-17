@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- release: the workflow publishes `SHA256SUMS` (tarball and `install.sh`) with every release
+- install.sh: verifies the tarball against the release's `SHA256SUMS` before installing; a mismatch or an unreadable checksum file stops the install. Releases before 0.2.6 have no checksums, so those install with a warning
+- install.sh: `latest` no longer falls back to the `main` branch when no release exists; it stops and says to run with `KONCREET_VERSION=main` if unreleased code is wanted (that path prints an "unreleased and unverified" warning)
+- install.sh: the upgrade is staged beside the live tree (`/opt/koncreet.new`), the new build must start (`koncreet version`) before anything is replaced, then the old tree moves to `/opt/koncreet.prev` and the new one is renamed into place. A failed download, checksum or smoke test leaves the working install untouched
+- install.sh: refuses system directories as `KONCREET_INSTALL_DIR`, validates `KONCREET_VERSION` (`X.Y.Z`, `latest` or `main`), uses HTTPS only when talking to GitHub, and prints "Updated koncreet X to Y"
+- docs: the pin examples (README, install.sh header, release notes) put `KONCREET_VERSION=` in front of `curl`, so `sudo bash` never saw it; they now pass it to `sudo` (`| sudo KONCREET_VERSION=X.Y.Z bash`)
+- uninstall: also removes the kept `/opt/koncreet.prev`
+- tests: `tests/install.sh` runs the installer against a local fake release server (verified install, upgrade, tampered or broken tarball, missing checksums, no main fallback, bad version and directory guards); CI runs it
+
 ## 0.2.5
 
 - doctor: always checks the effective SSH settings with `sshd -T` when run as root, not only when a koncreet drop-in exists; with no drop-in and password/root login still on it warns with the live values and points to `sudo koncreet ssh apply` (so it no longer ends with "all clear"), and with no drop-in but everything already off it says so; Match blocks that re-enable password/root login are reported too
