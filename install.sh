@@ -202,6 +202,9 @@ else
     verify_release "$VER" "${BASE}/releases/download/v${VER}/SHA256SUMS" "$ARCHIVE"
     FETCHED="release:v${VER}"
   elif url_ok "$TAG_URL"; then
+    if ver_ge "$VER" "$SUMS_FROM"; then
+      die "v${VER} has no release asset, and releases from ${SUMS_FROM} on are only installed from a checksummed release (not from the tag's source archive)"
+    fi
     warn "v${VER} has no release asset; using the tag's source archive (no checksum available)."
     download "$TAG_URL" "$ARCHIVE"
     FETCHED="tag:v${VER}"

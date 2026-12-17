@@ -177,6 +177,20 @@ check "0.2.5 installs but warns" test "$RC" -eq 0
 check "warning names the missing checksum" grep -q "WITHOUT a checksum check" <<<"$OUT"
 check "installed 0.2.5" test "$(installed_version)" = "0.2.5"
 
+echo "== install.sh: tag source archives =="
+reset_install
+mkdir -p "$SRV/archive/refs/tags"
+make_tarball 0.1.0 "$SRV/archive/refs/tags/v0.1.0.tar.gz"
+OUT="$(KONCREET_VERSION=0.1.0 run_install 2>&1)"; RC=$?
+check "an old tag with no release asset installs from its archive" test "$RC" -eq 0
+check "and warns there is no checksum" grep -q "no checksum available" <<<"$OUT"
+reset_install
+make_tarball 9.9.1 "$SRV/archive/refs/tags/v9.9.1.tar.gz"
+OUT="$(KONCREET_VERSION=9.9.1 run_install 2>&1)"; RC=$?
+check "a current tag with no release asset is refused" test "$RC" -ne 0
+check "says only checksummed releases are installed" grep -q "only installed from a checksummed release" <<<"$OUT"
+check "nothing installed from the tag archive" test ! -e "$KONCREET_INSTALL_DIR"
+
 echo "== install.sh: no silent fallback to main =="
 reset_install
 no_releases
@@ -221,13 +235,20 @@ if command -v flock >/dev/null 2>&1; then
   reset_install
   publish_latest 9.8.0
   mkdir -p "$(dirname "$KONCREET_INSTALL_DIR")"
+  rm -f "$WORK/holder.ready"
   (
     exec 8>"$KONCREET_INSTALL_DIR.lock"
     flock 8
+    : >"$WORK/holder.ready"
     sleep 4
   ) &
   HOLDER=$!
-  sleep 0.5
+  # Wait until the holder really has the lock (up to 10s), instead of guessing with a sleep.
+  for _ in $(seq 1 100); do
+    [[ -e "$WORK/holder.ready" ]] && break
+    sleep 0.1
+  done
+  check "lock holder started" test -e "$WORK/holder.ready"
   OUT="$(run_install 2>&1)"; RC=$?
   check "a second installer is refused while one holds the lock" test "$RC" -ne 0
   check "says another install is running" grep -q "already running" <<<"$OUT"
@@ -251,7 +272,7 @@ check ".prev exists before uninstall" test -d "$KONCREET_INSTALL_DIR.prev"
 "$KONCREET_INSTALL_DIR/koncreet" --yes uninstall >/dev/null 2>&1
 check "uninstall removed the tree" test ! -e "$KONCREET_INSTALL_DIR"
 check "uninstall removed .prev" test ! -e "$KONCREET_INSTALL_DIR.prev"
-check "uninstall removed the lock file" test ! -e "$KONCREET_INSTALL_DIR.lock"
+check "uninstall leaves the lock file alone (unlinking it would break mutual exclusion)" test -e "$KONCREET_INSTALL_DIR.lock"
 
 echo
 echo "install tests: $PASS passed, $FAIL failed"

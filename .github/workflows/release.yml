@@ -83,7 +83,6 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum koncreet.tar.gz install.sh | tee SHA256SUMS
-          sha256sum --check SHA256SUMS
 
       - name: Create GitHub Release
         env:
@@ -114,3 +113,18 @@ jobs:
             install.sh \
             SHA256SUMS
           rm -f "$NOTES"
+
+      - name: Verify published assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VER="$(tr -d '[:space:]' < VERSION)"
+          DL="$(mktemp -d)"
+          # Download what GitHub now serves, not our local copies: the sums must match the
+          # published files, and the published tarball must be byte for byte the one we built.
+          gh release download "v${VER}" --repo "${{ github.repository }}" --dir "$DL" \
+            --pattern koncreet.tar.gz --pattern install.sh --pattern SHA256SUMS
+          (cd "$DL" && sha256sum --check SHA256SUMS)
+          cmp koncreet.tar.gz "$DL/koncreet.tar.gz"
+          cmp install.sh "$DL/install.sh"
