@@ -12,6 +12,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install shellcheck
         run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
@@ -19,8 +21,11 @@ jobs:
       - name: Unit tests
         run: bash tests/run.sh
 
+      - name: Installer tests (checksums, atomic swap, local fake release server)
+        run: sudo bash tests/install.sh
+
       - name: ShellCheck
-        run: shellcheck -S error koncreet install.sh lib/*.sh modules/*.sh
+        run: shellcheck -S error koncreet install.sh lib/*.sh modules/*.sh tests/*.sh
 
   smoke:
     strategy:
@@ -32,6 +37,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Deps
         run: |
@@ -53,6 +60,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Deps
         run: |

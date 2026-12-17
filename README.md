@@ -21,10 +21,12 @@ sudo koncreet doctor
 sudo koncreet
 ```
 
-Pin a version with `KONCREET_VERSION=0.2.5`. Fallback if you want `main`:
+Pin a version by passing `KONCREET_VERSION` to `sudo` (`... | sudo KONCREET_VERSION=0.2.5 bash`). Run the same command again to upgrade: the installer checks the download against the release's `SHA256SUMS`, stages the new tree beside the old one, tests that it starts, then swaps it in (the old tree stays at `/opt/koncreet.prev`). Releases before 0.2.6 publish no checksums, so pinning one of those installs with a warning.
+
+To install unreleased code from `main` (unverified), say so explicitly:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jimididit/koncreet/main/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/jimididit/koncreet/main/install.sh | sudo KONCREET_VERSION=main bash
 ```
 
 Or clone: `git clone https://github.com/jimididit/koncreet.git && cd koncreet && sudo ./koncreet`

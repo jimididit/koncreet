@@ -378,7 +378,10 @@ cmd_uninstall() {
 
   if [[ "$KONCREET_DRY_RUN" -eq 1 ]]; then
     plan "remove PATH link $dest (if ours)"
-    [[ "$root_resolved" == "$install_resolved" ]] && plan "rm -rf $install_dir"
+    if [[ "$root_resolved" == "$install_resolved" ]]; then
+      plan "rm -rf $install_dir"
+      [[ -d "${install_resolved}.prev" ]] && plan "rm -rf ${install_dir}.prev"
+    fi
     return 0
   fi
 
@@ -392,6 +395,13 @@ cmd_uninstall() {
   if [[ "$root_resolved" == "$install_resolved" && -d "$install_resolved" ]]; then
     rm -rf "$install_resolved"
     log_ok "removed $install_resolved"
+    # install.sh keeps the tree it replaced here; it is ours, so it goes too.
+    if [[ -d "${install_resolved}.prev" ]]; then
+      rm -rf "${install_resolved}.prev"
+      log_ok "removed ${install_resolved}.prev"
+    fi
+    # Leave ${install_resolved}.lock in place: unlinking a lock file while an installer
+    # holds it would let a second installer lock a fresh file and run alongside it.
   else
     ui_muted "Tree is $KONCREET_ROOT (not $install_dir) - remove manually if desired:"
     ui_muted "  sudo rm -rf \"$KONCREET_ROOT\""

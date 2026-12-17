@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- release: the workflow publishes `SHA256SUMS` (tarball and `install.sh`) with every release
+- install.sh: verifies the tarball against the release's `SHA256SUMS` before installing; a mismatch or an unreadable checksum file stops the install. From 0.2.6 on a release without `SHA256SUMS` is refused, and so is falling back to the tag's source archive; releases before that have no checksums, so those install with a warning
+- install.sh: `latest` is resolved to a concrete release tag first, so the tarball and its checksums always come from the same release; only one installer runs at a time per install dir (`flock`, required: the installer stops with "need flock" rather than skipping the lock; `realpath` is required too); the wget fallback is HTTPS-only too
+- install.sh: `latest` no longer falls back to the `main` branch when no release exists; it stops and says to run with `KONCREET_VERSION=main` if unreleased code is wanted (that path prints an "unreleased and unverified" warning)
+- install.sh: the upgrade is staged beside the live tree (`/opt/koncreet.new`), the new build must start (`koncreet version`) before anything is replaced, then the old tree moves to `/opt/koncreet.prev` and the new one is renamed into place. A failed download, checksum or smoke test leaves the working install untouched
+- install.sh: `KONCREET_INSTALL_DIR` is resolved first (`..` components and symlinks), so `/opt/../etc` or a link to `/usr` is refused like `/etc`; on wget-only machines the latest lookup and the missing-`SHA256SUMS` check no longer lose wget's response headers (they were hidden by `-q`)
+- install.sh: `KONCREET_DOWNLOAD_BASE` must be `https://` (a plain http base needs `KONCREET_ALLOW_HTTP=1`, meant for local testing)
+- install.sh: refuses to install under a parent directory that group or others can write, or under a group/other-writable ancestor without the sticky bit (the `.new`, `.prev` and `.lock` paths are predictable, so in a place like `/tmp` another user could plant a symlink or swap the parent), and never follows a symlinked lock file (it is opened for append, not truncated)
+- install.sh: refuses system directories as `KONCREET_INSTALL_DIR`, validates `KONCREET_VERSION` (`X.Y.Z`, `latest` or `main`), uses HTTPS only when talking to GitHub, and prints "Updated koncreet X to Y"
+- docs: the pin examples (README, install.sh header, release notes) put `KONCREET_VERSION=` in front of `curl`, so `sudo bash` never saw it; they now pass it to `sudo` (`| sudo KONCREET_VERSION=X.Y.Z bash`)
+- uninstall: also removes the kept `/opt/koncreet.prev`
+- tests: `tests/install.sh` runs the installer against a local fake release server (verified install, upgrade, tampered or broken tarball, missing checksums, no main fallback, bad version and directory guards); CI runs it
+
 ## 0.2.5
 
 - doctor: always checks the effective SSH settings with `sshd -T` when run as root, not only when a koncreet drop-in exists; with no drop-in and password/root login still on it warns with the live values and points to `sudo koncreet ssh apply` (so it no longer ends with "all clear"), and with no drop-in but everything already off it says so; Match blocks that re-enable password/root login are reported too
