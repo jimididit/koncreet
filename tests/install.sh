@@ -241,6 +241,23 @@ for bad_dir in /usr /etc / /opt relative/path /opt/../etc /usr/local/bin/.. "$WO
 done
 check "no system dir was moved aside" test ! -e /etc.prev -a ! -e /usr.prev -a ! -e /etc.new -a ! -e /usr.new
 
+echo "== install.sh: no installs under a directory other users can write =="
+mkdir -p "$WORK/shared"
+chmod 777 "$WORK/shared"
+OUT="$(KONCREET_INSTALL_DIR="$WORK/shared/koncreet" run_install 2>&1)"; RC=$?
+check "a world-writable parent is refused" test "$RC" -ne 0
+check "says the parent is writable by others" grep -q "writable by group or others" <<<"$OUT"
+check "nothing created under the shared dir" test ! -e "$WORK/shared/koncreet"
+
+reset_install
+printf 'precious\n' >"$WORK/victim"
+mkdir -p "$(dirname "$KONCREET_INSTALL_DIR")"
+ln -sfn "$WORK/victim" "$KONCREET_INSTALL_DIR.lock"
+OUT="$(run_install 2>&1)"; RC=$?
+check "a lock path that is a symlink is refused" test "$RC" -ne 0
+check "the symlink target was not touched" test "$(cat "$WORK/victim")" = "precious"
+rm -f "$KONCREET_INSTALL_DIR.lock"
+
 echo "== install.sh: required tools are checked, not silently skipped =="
 for tool in flock realpath; do
   reset_install

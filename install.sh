@@ -50,8 +50,16 @@ PREV="${DEST}.prev"
 # Two installers sharing .new/.prev would trample each other (the loser can end up
 # with the old tree nested inside the winner's). One at a time per install dir.
 command -v flock >/dev/null 2>&1 || die "need flock (util-linux) to keep two installs from colliding"
-mkdir -p "$(dirname "$DEST")"
-exec 9>"${DEST}.lock"
+PARENT="$(dirname "$DEST")"
+mkdir -p "$PARENT"
+# .new, .prev and .lock live next to the install dir with predictable names. In a directory
+# other users can write to (like /tmp), one of them could plant a symlink there and point a
+# root install at a file of their choosing. Only install under a parent only root can change.
+if [[ -n "$(find "$PARENT" -maxdepth 0 -perm /022 2>/dev/null)" ]]; then
+  die "refusing to install under $PARENT: it is writable by group or others (use a directory such as /opt)"
+fi
+[[ ! -L "${DEST}.lock" ]] || die "${DEST}.lock is a symlink; not following it"
+exec 9>>"${DEST}.lock"
 flock -n 9 || die "another koncreet install is already running for $DEST"
 
 # The first release that publishes SHA256SUMS. From here on a missing checksum file is

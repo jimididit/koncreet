@@ -2,12 +2,13 @@
 
 ## Unreleased
 
-- release: the workflow publishes `SHA256SUMS` (tarball and `install.sh`) with every release, then downloads the published assets and checks them against it (and against the files it built)
+- release: the workflow publishes `SHA256SUMS` (tarball and `install.sh`) with every release
 - install.sh: verifies the tarball against the release's `SHA256SUMS` before installing; a mismatch or an unreadable checksum file stops the install. From 0.2.6 on a release without `SHA256SUMS` is refused, and so is falling back to the tag's source archive; releases before that have no checksums, so those install with a warning
 - install.sh: `latest` is resolved to a concrete release tag first, so the tarball and its checksums always come from the same release; only one installer runs at a time per install dir (`flock`, required: the installer stops with "need flock" rather than skipping the lock; `realpath` is required too); the wget fallback is HTTPS-only too
 - install.sh: `latest` no longer falls back to the `main` branch when no release exists; it stops and says to run with `KONCREET_VERSION=main` if unreleased code is wanted (that path prints an "unreleased and unverified" warning)
 - install.sh: the upgrade is staged beside the live tree (`/opt/koncreet.new`), the new build must start (`koncreet version`) before anything is replaced, then the old tree moves to `/opt/koncreet.prev` and the new one is renamed into place. A failed download, checksum or smoke test leaves the working install untouched
 - install.sh: `KONCREET_INSTALL_DIR` is resolved first (`..` components and symlinks), so `/opt/../etc` or a link to `/usr` is refused like `/etc`; on wget-only machines the latest lookup and the missing-`SHA256SUMS` check no longer lose wget's response headers (they were hidden by `-q`)
+- install.sh: refuses to install under a parent directory that group or others can write (the `.new`, `.prev` and `.lock` paths are predictable, so in a place like `/tmp` another user could plant a symlink), and never follows a symlinked lock file (it is opened for append, not truncated)
 - install.sh: refuses system directories as `KONCREET_INSTALL_DIR`, validates `KONCREET_VERSION` (`X.Y.Z`, `latest` or `main`), uses HTTPS only when talking to GitHub, and prints "Updated koncreet X to Y"
 - docs: the pin examples (README, install.sh header, release notes) put `KONCREET_VERSION=` in front of `curl`, so `sudo bash` never saw it; they now pass it to `sudo` (`| sudo KONCREET_VERSION=X.Y.Z bash`)
 - uninstall: also removes the kept `/opt/koncreet.prev`
