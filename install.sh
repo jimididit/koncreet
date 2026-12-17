@@ -54,10 +54,20 @@ PARENT="$(dirname "$DEST")"
 mkdir -p "$PARENT"
 # .new, .prev and .lock live next to the install dir with predictable names. In a directory
 # other users can write to (like /tmp), one of them could plant a symlink there and point a
-# root install at a file of their choosing. Only install under a parent only root can change.
+# root install at a file of their choosing. Only install under a parent only root can change,
+# and under ancestors that cannot be renamed out from under it: group/other-writable ancestors
+# are refused unless they have the sticky bit (like /tmp itself).
 if [[ -n "$(find "$PARENT" -maxdepth 0 -perm /022 2>/dev/null)" ]]; then
   die "refusing to install under $PARENT: it is writable by group or others (use a directory such as /opt)"
 fi
+ANCESTOR="$(dirname "$PARENT")"
+while :; do
+  if [[ -n "$(find "$ANCESTOR" -maxdepth 0 -perm /022 ! -perm -1000 2>/dev/null)" ]]; then
+    die "refusing to install: $ANCESTOR is writable by group or others and has no sticky bit, so $PARENT could be swapped out"
+  fi
+  [[ "$ANCESTOR" == / ]] && break
+  ANCESTOR="$(dirname "$ANCESTOR")"
+done
 [[ ! -L "${DEST}.lock" ]] || die "${DEST}.lock is a symlink; not following it"
 exec 9>>"${DEST}.lock"
 flock -n 9 || die "another koncreet install is already running for $DEST"
@@ -67,7 +77,13 @@ flock -n 9 || die "another koncreet install is already running for $DEST"
 SUMS_FROM="0.2.6"
 
 HTTPS_ONLY=0
-[[ "$BASE" == https://* ]] && HTTPS_ONLY=1
+if [[ "$BASE" == https://* ]]; then
+  HTTPS_ONLY=1
+else
+  [[ "${KONCREET_ALLOW_HTTP:-0}" == "1" ]] \
+    || die "KONCREET_DOWNLOAD_BASE must be an https:// URL (KONCREET_ALLOW_HTTP=1 is for local testing only)"
+  warn "using a non-HTTPS download base: downloads and checksums are not protected in transit"
+fi
 
 download() {
   local url="$1" out="$2"

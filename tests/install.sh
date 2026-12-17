@@ -75,6 +75,7 @@ for _ in $(seq 1 50); do
 done
 
 export KONCREET_DOWNLOAD_BASE="http://127.0.0.1:$PORT"
+export KONCREET_ALLOW_HTTP=1
 export KONCREET_INSTALL_DIR="$WORK/opt/koncreet"
 export KONCREET_PATH_LINK="$WORK/bin/koncreet"
 export NO_COLOR=1
@@ -248,6 +249,21 @@ OUT="$(KONCREET_INSTALL_DIR="$WORK/shared/koncreet" run_install 2>&1)"; RC=$?
 check "a world-writable parent is refused" test "$RC" -ne 0
 check "says the parent is writable by others" grep -q "writable by group or others" <<<"$OUT"
 check "nothing created under the shared dir" test ! -e "$WORK/shared/koncreet"
+
+mkdir -p "$WORK/shared/sub"
+chmod 755 "$WORK/shared/sub"
+OUT="$(KONCREET_INSTALL_DIR="$WORK/shared/sub/koncreet" run_install 2>&1)"; RC=$?
+check "a safe parent under a group/other-writable ancestor (no sticky bit) is refused" test "$RC" -ne 0
+check "names the writable ancestor" grep -q "no sticky bit" <<<"$OUT"
+chmod 1777 "$WORK/shared"
+publish_latest 9.8.3
+OUT="$(KONCREET_INSTALL_DIR="$WORK/shared/sub/koncreet" run_install 2>&1)"; RC=$?
+check "the same layout with a sticky ancestor (like /tmp) is accepted" test "$RC" -eq 0
+rm -rf "$WORK/shared/sub/koncreet"*
+
+OUT="$(env -u KONCREET_ALLOW_HTTP "$(command -v bash)" "$ROOT/install.sh" 2>&1)"; RC=$?
+check "a plain http download base is refused by default" test "$RC" -ne 0
+check "says the base must be https" grep -q "must be an https" <<<"$OUT"
 
 reset_install
 printf 'precious\n' >"$WORK/victim"
