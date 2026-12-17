@@ -225,10 +225,53 @@ check "unknown version is refused" test "$RC" -ne 0
 check "install untouched after unknown version" test "$(installed_version)" = "9.5.0"
 
 echo "== install.sh: guards the install dir =="
-for bad_dir in /usr /etc / /opt relative/path; do
+ln -sfn /usr "$WORK/link-to-usr"
+for bad_dir in /usr /etc / /opt relative/path /opt/../etc /usr/local/bin/.. "$WORK/link-to-usr" /usr/local /etc/ssh; do
   OUT="$(KONCREET_INSTALL_DIR="$bad_dir" run_install 2>&1)"; RC=$?
   check "refuses KONCREET_INSTALL_DIR=$bad_dir" test "$RC" -ne 0
 done
+check "no system dir was moved aside" test ! -e /etc.prev -a ! -e /usr.prev -a ! -e /etc.new -a ! -e /usr.new
+
+echo "== install.sh: wget-only machines =="
+if command -v wget >/dev/null 2>&1; then
+  # A PATH holding every system binary except curl, so install.sh takes its wget branches.
+  NOCURL="$WORK/nocurl"
+  mkdir -p "$NOCURL"
+  for f in /usr/bin/* /bin/*; do
+    [[ "${f##*/}" == curl ]] || ln -sf "$(readlink -f "$f")" "$NOCURL/${f##*/}" 2>/dev/null
+  done
+  run_install_nocurl() { env PATH="$NOCURL" "$(command -v bash)" "$ROOT/install.sh"; }
+  check "the nocurl PATH really has no curl" bash -c "! PATH='$NOCURL' command -v curl"
+
+  reset_install
+  publish_latest 9.8.1
+  OUT="$(run_install_nocurl 2>&1)"; RC=$?
+  check "wget: latest resolves and installs" test "$RC" -eq 0
+  check "wget: latest names the release" grep -q "Latest release is v9.8.1" <<<"$OUT"
+  check "wget: tarball verified against SHA256SUMS" grep -q "Checksum OK" <<<"$OUT"
+  check "wget: installed version" test "$(installed_version)" = "9.8.1"
+
+  publish_latest 9.8.2 tamper
+  OUT="$(run_install_nocurl 2>&1)"; RC=$?
+  check "wget: tampered tarball is refused" test "$RC" -ne 0
+  check "wget: install untouched" test "$(installed_version)" = "9.8.1"
+
+  reset_install
+  publish 0.2.5 nosums
+  OUT="$(KONCREET_VERSION=0.2.5 run_install_nocurl 2>&1)"; RC=$?
+  check "wget: pre-0.2.6 release without sums warns and installs" test "$RC" -eq 0
+  check "wget: says it continues without a checksum" grep -q "WITHOUT a checksum check" <<<"$OUT"
+
+  publish 0.2.6 nosums
+  OUT="$(KONCREET_VERSION=0.2.6 run_install_nocurl 2>&1)"; RC=$?
+  check "wget: current release without sums is refused (404 seen, not a download error)" grep -q "should publish SHA256SUMS" <<<"$OUT"
+
+  no_releases
+  OUT="$(run_install_nocurl 2>&1)"; RC=$?
+  check "wget: no release refuses with the main hint" grep -q "KONCREET_VERSION=main" <<<"$OUT"
+else
+  echo "  SKIP: wget not installed"
+fi
 
 echo "== install.sh: one installer at a time =="
 if command -v flock >/dev/null 2>&1; then

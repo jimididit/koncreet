@@ -34,12 +34,18 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
 fi
 
 # The install dir is replaced wholesale, so refuse anything that is not clearly ours.
+# Resolve it first (".." components and symlinks) so /opt/../etc cannot slip past the list.
+[[ "$DEST" == /* ]] || die "KONCREET_INSTALL_DIR must be an absolute path (got '$DEST')"
+if command -v realpath >/dev/null 2>&1; then
+  DEST="$(realpath -m -- "$DEST")" || die "cannot resolve KONCREET_INSTALL_DIR '$DEST'"
+elif [[ "/$DEST/" == */../* || "/$DEST/" == */./* ]]; then
+  die "KONCREET_INSTALL_DIR must not contain '.' or '..' components (got '$DEST')"
+fi
 DEST="${DEST%/}"
 case "$DEST" in
-  "" | / | /bin | /boot | /dev | /etc | /home | /lib | /lib64 | /opt | /proc | /root | /run | /sbin | /srv | /sys | /tmp | /usr | /var)
+  "" | / | /bin | /boot | /dev | /etc | /home | /lib | /lib64 | /opt | /proc | /root | /run | /sbin | /srv | /sys | /tmp | /usr | /var \
+    | /usr/bin | /usr/sbin | /usr/lib | /usr/lib64 | /usr/local | /usr/local/bin | /usr/share | /etc/ssh | /var/lib | /var/log | /var/tmp)
     die "refusing to install into '$DEST' (choose a dedicated directory, e.g. /opt/koncreet)" ;;
-  /*) ;;
-  *) die "KONCREET_INSTALL_DIR must be an absolute path (got '$DEST')" ;;
 esac
 STAGE="${DEST}.new"
 PREV="${DEST}.prev"
@@ -103,7 +109,8 @@ latest_tag() {
     [[ "$HTTPS_ONLY" -eq 1 ]] && args+=(--proto '=https' --proto-redir '=https')
     final="$(curl "${args[@]}" "${BASE}/releases/latest" 2>/dev/null || true)"
   else
-    local wargs=(-S --spider -q --max-redirect=0)
+    # No -q: wget hides the -S response headers when it is quiet, and the headers are what we read.
+    local wargs=(-S --spider --max-redirect=0)
     [[ "$HTTPS_ONLY" -eq 1 ]] && wargs+=(--https-only)
     final="$(wget "${wargs[@]}" "${BASE}/releases/latest" 2>&1 | awk 'tolower($1) == "location:" { print $2; exit }' || true)"
   fi
@@ -130,7 +137,8 @@ fetch_optional() {
       *) rm -f "$out"; return 2 ;;
     esac
   fi
-  local log wargs=(-S -qO "$out")
+  # No -q here either: the status line we match on is printed by -S, which -q silences.
+  local log wargs=(-S -O "$out")
   [[ "$HTTPS_ONLY" -eq 1 ]] && wargs+=(--https-only)
   if log="$(wget "${wargs[@]}" "$url" 2>&1)"; then
     return 0
