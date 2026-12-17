@@ -5,15 +5,18 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install shellcheck
         run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
@@ -21,15 +24,22 @@ jobs:
       - name: Unit tests
         run: bash tests/run.sh
 
+      - name: Installer tests
+        run: sudo bash tests/install.sh
+
       - name: ShellCheck
-        run: shellcheck -S error koncreet install.sh lib/*.sh modules/*.sh
+        run: shellcheck -S error koncreet install.sh lib/*.sh modules/*.sh tests/*.sh
 
   release:
     needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Verify tag matches VERSION
         run: |
@@ -69,6 +79,12 @@ jobs:
           tar -C "$STAGE" -czf koncreet.tar.gz koncreet
           ls -la koncreet.tar.gz install.sh
 
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          sha256sum koncreet.tar.gz install.sh | tee SHA256SUMS
+          sha256sum --check SHA256SUMS
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -88,12 +104,13 @@ jobs:
             printf '%s\n' '```' ""
             printf '%s\n' "Pin this version:" ""
             printf '%s\n' '```bash'
-            printf '%s\n' "KONCREET_VERSION=${VER} curl -fsSL https://github.com/${REPO}/releases/download/v${VER}/install.sh | sudo bash"
+            printf '%s\n' "curl -fsSL https://github.com/${REPO}/releases/download/v${VER}/install.sh | sudo KONCREET_VERSION=${VER} bash"
             printf '%s\n' '```'
           } >"$NOTES"
           gh release create "v${VER}" \
             --title "koncreet v${VER}" \
             --notes-file "$NOTES" \
             koncreet.tar.gz \
-            install.sh
+            install.sh \
+            SHA256SUMS
           rm -f "$NOTES"
