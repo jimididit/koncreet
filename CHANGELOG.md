@@ -3,7 +3,8 @@
 ## Unreleased
 
 - release: the workflow publishes `SHA256SUMS` (tarball and `install.sh`) with every release
-- install.sh: verifies the tarball against the release's `SHA256SUMS` before installing; a mismatch or an unreadable checksum file stops the install. Releases before 0.2.6 have no checksums, so those install with a warning
+- install.sh: verifies the tarball against the release's `SHA256SUMS` before installing; a mismatch or an unreadable checksum file stops the install. From 0.2.6 on a release without `SHA256SUMS` is refused; releases before that have no checksums, so those install with a warning
+- install.sh: `latest` is resolved to a concrete release tag first, so the tarball and its checksums always come from the same release; only one installer runs at a time per install dir (`flock`); the wget fallback is HTTPS-only too
 - install.sh: `latest` no longer falls back to the `main` branch when no release exists; it stops and says to run with `KONCREET_VERSION=main` if unreleased code is wanted (that path prints an "unreleased and unverified" warning)
 - install.sh: the upgrade is staged beside the live tree (`/opt/koncreet.new`), the new build must start (`koncreet version`) before anything is replaced, then the old tree moves to `/opt/koncreet.prev` and the new one is renamed into place. A failed download, checksum or smoke test leaves the working install untouched
 - install.sh: refuses system directories as `KONCREET_INSTALL_DIR`, validates `KONCREET_VERSION` (`X.Y.Z`, `latest` or `main`), uses HTTPS only when talking to GitHub, and prints "Updated koncreet X to Y"

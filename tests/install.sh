@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh tests against a local fake release server (python3 http.server on loopback).
+# install.sh tests against a local fake release server (python3 on loopback).
 # Needs root (install.sh refuses otherwise) but touches only a temp dir: the install dir
 # and PATH link are redirected with KONCREET_INSTALL_DIR and KONCREET_PATH_LINK.
 #   sudo bash tests/install.sh
@@ -26,11 +26,51 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$SRV"
 
+# Static files, plus what GitHub does for /releases/latest: a redirect to /releases/tag/<tag>
+# (or to /releases when nothing is published; the tag comes from the latest_tag file).
+cat >"$WORK/server.py" <<'PY'
+import http.server, os, sys
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def special(self):
+        if self.path == "/releases/latest":
+            tag = ""
+            try:
+                tag = open("latest_tag").read().strip()
+            except OSError:
+                pass
+            self.send_response(302)
+            self.send_header("Location", "/releases/tag/" + tag if tag else "/releases")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return True
+        if self.path == "/releases" or self.path.startswith("/releases/tag/"):
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return True
+        return False
+
+    def do_GET(self):
+        if not self.special():
+            super().do_GET()
+
+    def do_HEAD(self):
+        if not self.special():
+            super().do_HEAD()
+
+os.chdir(sys.argv[1])
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), Handler).serve_forever()
+PY
+
 PORT="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-(cd "$SRV" && exec python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1) &
+python3 "$WORK/server.py" "$SRV" "$PORT" >/dev/null 2>&1 &
 SERVER_PID=$!
 for _ in $(seq 1 50); do
-  curl -fsS "http://127.0.0.1:$PORT/" >/dev/null 2>&1 && break
+  curl -fsS "http://127.0.0.1:$PORT/releases" >/dev/null 2>&1 && break
   sleep 0.1
 done
 
@@ -41,10 +81,9 @@ export NO_COLOR=1
 
 # make_tarball VERSION OUT [broken]: a release tarball rooted at koncreet/ built from this tree.
 make_tarball() {
-  local ver="$1" out="$2" broken="${3:-}" stage
+  local ver="$1" out="$2" broken="${3:-}" stage p
   stage="$(mktemp -d "$WORK/stage.XXXXXX")"
   mkdir -p "$stage/koncreet"
-  local p
   for p in koncreet lib modules share assets; do
     [[ -e "$ROOT/$p" ]] && cp -a "$ROOT/$p" "$stage/koncreet/"
   done
@@ -55,10 +94,10 @@ make_tarball() {
   rm -rf "$stage"
 }
 
-# publish_latest VERSION [tamper|nosums|badsums|broken]: set what /releases/latest/download serves.
-publish_latest() {
-  local ver="$1" mode="${2:-}" dir="$SRV/releases/latest/download"
-  rm -rf "$SRV/releases"
+# publish VERSION [tamper|nosums|badsums|broken]: put release vVERSION on the server.
+publish() {
+  local ver="$1" mode="${2:-}" dir="$SRV/releases/download/v$1"
+  rm -rf "$dir"
   mkdir -p "$dir"
   make_tarball "$ver" "$dir/koncreet.tar.gz" "$([[ "$mode" == broken ]] && echo 1)"
   cp "$ROOT/install.sh" "$dir/install.sh"
@@ -72,6 +111,9 @@ publish_latest() {
     make_tarball "$ver-evil" "$dir/koncreet.tar.gz"
   fi
 }
+# publish_latest VERSION [mode]: publish it and make it the release GitHub calls "latest".
+publish_latest() { publish "$@"; printf 'v%s\n' "$1" >"$SRV/latest_tag"; }
+no_releases() { rm -rf "$SRV/releases" "$SRV/latest_tag"; }
 
 run_install() { bash "$ROOT/install.sh"; }
 installed_version() { tr -d '[:space:]' <"$KONCREET_INSTALL_DIR/VERSION" 2>/dev/null; }
@@ -82,6 +124,7 @@ reset_install
 publish_latest 9.1.0
 OUT="$(run_install 2>&1)"; RC=$?
 check "fresh install exits 0" test "$RC" -eq 0
+check "latest resolves to a version" grep -q "Latest release is v9.1.0" <<<"$OUT"
 check "installs the released version" test "$(installed_version)" = "9.1.0"
 check "reports the checksum check" grep -q "Checksum OK" <<<"$OUT"
 check "PATH link points into the install dir" test "$(readlink -f "$KONCREET_PATH_LINK")" = "$(readlink -f "$KONCREET_INSTALL_DIR/koncreet")"
@@ -116,16 +159,27 @@ check "says existing install was not touched" grep -q "was not touched" <<<"$OUT
 check "existing install untouched (broken)" test "$(installed_version)" = "9.2.0"
 check "no staging dir left behind (broken)" test ! -e "$KONCREET_INSTALL_DIR.new"
 
-echo "== install.sh: releases without SHA256SUMS =="
+echo "== install.sh: checksums are required from 0.2.6 on =="
 publish_latest 9.4.0 nosums
 OUT="$(run_install 2>&1)"; RC=$?
-check "installs but warns" test "$RC" -eq 0
+check "a current release without SHA256SUMS is refused" test "$RC" -ne 0
+check "says it should publish SHA256SUMS" grep -q "should publish SHA256SUMS" <<<"$OUT"
+check "existing install untouched (no sums)" test "$(installed_version)" = "9.2.0"
+
+publish 0.2.6 nosums
+OUT="$(KONCREET_VERSION=0.2.6 run_install 2>&1)"; RC=$?
+check "pinned 0.2.6 without SHA256SUMS is refused" test "$RC" -ne 0
+
+echo "== install.sh: releases before checksums existed =="
+publish 0.2.5 nosums
+OUT="$(KONCREET_VERSION=0.2.5 run_install 2>&1)"; RC=$?
+check "0.2.5 installs but warns" test "$RC" -eq 0
 check "warning names the missing checksum" grep -q "WITHOUT a checksum check" <<<"$OUT"
-check "installed the new version" test "$(installed_version)" = "9.4.0"
+check "installed 0.2.5" test "$(installed_version)" = "0.2.5"
 
 echo "== install.sh: no silent fallback to main =="
 reset_install
-rm -rf "$SRV/releases"
+no_releases
 OUT="$(run_install 2>&1)"; RC=$?
 check "no release: refuses" test "$RC" -ne 0
 check "points at KONCREET_VERSION=main" grep -q "KONCREET_VERSION=main" <<<"$OUT"
@@ -136,18 +190,18 @@ make_tarball 9.9.9-main "$SRV/archive/refs/heads/main.tar.gz"
 OUT="$(KONCREET_VERSION=main run_install 2>&1)"; RC=$?
 check "explicit main installs" test "$RC" -eq 0
 check "main warns it is unverified" grep -q "unreleased and unverified" <<<"$OUT"
+check "the main build is what got installed" test "$(installed_version)" = "9.9.9-main"
 
 echo "== install.sh: pinned versions =="
 reset_install
-mkdir -p "$SRV/releases/download/v9.5.0"
-make_tarball 9.5.0 "$SRV/releases/download/v9.5.0/koncreet.tar.gz"
-(cd "$SRV/releases/download/v9.5.0" && sha256sum koncreet.tar.gz >SHA256SUMS)
+publish 9.5.0
 OUT="$(KONCREET_VERSION=9.5.0 run_install 2>&1)"; RC=$?
 check "pinned release installs" test "$RC" -eq 0
 check "pinned release is verified" grep -q "Checksum OK" <<<"$OUT"
 check "pinned version installed" test "$(installed_version)" = "9.5.0"
 
-OUT="$(KONCREET_VERSION=9.5.0 run_install 2>&1)"
+OUT="$(KONCREET_VERSION=9.5.0 run_install 2>&1)"; RC=$?
+check "reinstall exits 0" test "$RC" -eq 0
 check "same version says reinstalled" grep -q "Reinstalled koncreet 9.5.0" <<<"$OUT"
 
 OUT="$(KONCREET_VERSION='1.0;rm -rf /' run_install 2>&1)"; RC=$?
@@ -162,15 +216,42 @@ for bad_dir in /usr /etc / /opt relative/path; do
   check "refuses KONCREET_INSTALL_DIR=$bad_dir" test "$RC" -ne 0
 done
 
+echo "== install.sh: one installer at a time =="
+if command -v flock >/dev/null 2>&1; then
+  reset_install
+  publish_latest 9.8.0
+  mkdir -p "$(dirname "$KONCREET_INSTALL_DIR")"
+  (
+    exec 8>"$KONCREET_INSTALL_DIR.lock"
+    flock 8
+    sleep 4
+  ) &
+  HOLDER=$!
+  sleep 0.5
+  OUT="$(run_install 2>&1)"; RC=$?
+  check "a second installer is refused while one holds the lock" test "$RC" -ne 0
+  check "says another install is running" grep -q "already running" <<<"$OUT"
+  check "nothing installed by the refused run" test ! -e "$KONCREET_INSTALL_DIR"
+  wait "$HOLDER" 2>/dev/null
+  OUT="$(run_install 2>&1)"; RC=$?
+  check "installs once the lock is free" test "$RC" -eq 0
+else
+  echo "  SKIP: flock not installed"
+fi
+
 echo "== uninstall removes the kept previous tree =="
+reset_install
 publish_latest 9.6.0
-run_install >/dev/null 2>&1
+OUT="$(run_install 2>&1)"; RC=$?
+check "setup install 1 exits 0" test "$RC" -eq 0
 publish_latest 9.7.0
-run_install >/dev/null 2>&1
+OUT="$(run_install 2>&1)"; RC=$?
+check "setup install 2 exits 0" test "$RC" -eq 0
 check ".prev exists before uninstall" test -d "$KONCREET_INSTALL_DIR.prev"
 "$KONCREET_INSTALL_DIR/koncreet" --yes uninstall >/dev/null 2>&1
 check "uninstall removed the tree" test ! -e "$KONCREET_INSTALL_DIR"
 check "uninstall removed .prev" test ! -e "$KONCREET_INSTALL_DIR.prev"
+check "uninstall removed the lock file" test ! -e "$KONCREET_INSTALL_DIR.lock"
 
 echo
 echo "install tests: $PASS passed, $FAIL failed"

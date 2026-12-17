@@ -400,6 +400,7 @@ cmd_uninstall() {
       rm -rf "${install_resolved}.prev"
       log_ok "removed ${install_resolved}.prev"
     fi
+    rm -f "${install_resolved}.lock"
   else
     ui_muted "Tree is $KONCREET_ROOT (not $install_dir) - remove manually if desired:"
     ui_muted "  sudo rm -rf \"$KONCREET_ROOT\""

@@ -44,6 +44,18 @@ esac
 STAGE="${DEST}.new"
 PREV="${DEST}.prev"
 
+# Two installers sharing .new/.prev would trample each other (the loser can end up
+# with the old tree nested inside the winner's). One at a time per install dir.
+if command -v flock >/dev/null 2>&1; then
+  mkdir -p "$(dirname "$DEST")"
+  exec 9>"${DEST}.lock"
+  flock -n 9 || die "another koncreet install is already running for $DEST"
+fi
+
+# The first release that publishes SHA256SUMS. From here on a missing checksum file is
+# an error, not a warning: older releases simply have none.
+SUMS_FROM="0.2.6"
+
 HTTPS_ONLY=0
 [[ "$BASE" == https://* ]] && HTTPS_ONLY=1
 
@@ -69,11 +81,40 @@ download() {
 url_ok() {
   local url="$1"
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSIL "$url" >/dev/null 2>&1
+    if [[ "$HTTPS_ONLY" -eq 1 ]]; then
+      curl -fsSIL --proto '=https' --proto-redir '=https' "$url" >/dev/null 2>&1
+    else
+      curl -fsSIL "$url" >/dev/null 2>&1
+    fi
+  elif [[ "$HTTPS_ONLY" -eq 1 ]]; then
+    wget --spider -q --https-only "$url" 2>/dev/null
   else
     wget --spider -q "$url" 2>/dev/null
   fi
 }
+
+# latest_tag: the tag GitHub currently calls "latest" (e.g. v0.2.6), from the redirect on
+# /releases/latest. Resolving it once means the tarball and its SHA256SUMS come from the
+# same release even if a new one is published mid-install.
+latest_tag() {
+  local final="" last
+  if command -v curl >/dev/null 2>&1; then
+    local args=(-sSIL -o /dev/null -w '%{url_effective}')
+    [[ "$HTTPS_ONLY" -eq 1 ]] && args+=(--proto '=https' --proto-redir '=https')
+    final="$(curl "${args[@]}" "${BASE}/releases/latest" 2>/dev/null || true)"
+  else
+    local wargs=(-S --spider -q --max-redirect=0)
+    [[ "$HTTPS_ONLY" -eq 1 ]] && wargs+=(--https-only)
+    final="$(wget "${wargs[@]}" "${BASE}/releases/latest" 2>&1 | awk 'tolower($1) == "location:" { print $2; exit }' || true)"
+  fi
+  final="${final%/}"
+  last="${final##*/}"
+  [[ "$last" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+  echo "${last#v}"
+}
+
+# ver_ge A B: true when version A >= version B.
+ver_ge() { [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" == "$2" ]]; }
 
 # Fetch a file that may legitimately not exist.
 # Returns 0 fetched, 1 not published (HTTP 404), 2 any other failure (network, server error).
@@ -89,8 +130,9 @@ fetch_optional() {
       *) rm -f "$out"; return 2 ;;
     esac
   fi
-  local log
-  if log="$(wget -S -qO "$out" "$url" 2>&1)"; then
+  local log wargs=(-S -qO "$out")
+  [[ "$HTTPS_ONLY" -eq 1 ]] && wargs+=(--https-only)
+  if log="$(wget "${wargs[@]}" "$url" 2>&1)"; then
     return 0
   fi
   rm -f "$out"
@@ -108,16 +150,19 @@ sha256_of() {
   fi
 }
 
-# verify_release SUMS_URL ARCHIVE: check the tarball against the release's SHA256SUMS.
-# A release published before checksums existed (0.2.5 and older) only warns. A checksum
-# file that exists but does not match, or cannot be read, stops the install.
+# verify_release VERSION SUMS_URL ARCHIVE: check the tarball against the release's SHA256SUMS.
+# Releases before SUMS_FROM publish none, so for those a missing file only warns. From
+# SUMS_FROM on, a missing, unreadable or non-matching checksum file stops the install.
 verify_release() {
-  local sums_url="$1" archive="$2" sums="$TMP/SHA256SUMS" rc=0 want got
+  local ver="$1" sums_url="$2" archive="$3" sums="$TMP/SHA256SUMS" rc=0 want got
   fetch_optional "$sums_url" "$sums" || rc=$?
   case "$rc" in
     0) ;;
     1)
-      warn "this release publishes no SHA256SUMS (releases before 0.2.6 have none)."
+      if ver_ge "$ver" "$SUMS_FROM"; then
+        die "release v${ver} should publish SHA256SUMS but none was found at $sums_url. Not installing unverified code."
+      fi
+      warn "release v${ver} predates SHA256SUMS (added in ${SUMS_FROM})."
       warn "continuing WITHOUT a checksum check."
       return 0 ;;
     *) die "could not download SHA256SUMS from $sums_url (not installing unverified code)" ;;
@@ -137,16 +182,12 @@ ARCHIVE="$TMP/koncreet.tar.gz"
 FETCHED=""
 
 if [[ "$VERSION" == "latest" ]]; then
-  RELEASE_URL="${BASE}/releases/latest/download/koncreet.tar.gz"
-  if url_ok "$RELEASE_URL"; then
-    echo "Downloading latest release…"
-    download "$RELEASE_URL" "$ARCHIVE"
-    verify_release "${BASE}/releases/latest/download/SHA256SUMS" "$ARCHIVE"
-    FETCHED="release:latest"
-  else
-    die "no release found at $RELEASE_URL. To install unreleased code from the main branch, run again with KONCREET_VERSION=main"
-  fi
-elif [[ "$VERSION" == "main" ]]; then
+  VERSION="$(latest_tag)" \
+    || die "no release found. To install unreleased code from the main branch, run again with KONCREET_VERSION=main (or pin a release with KONCREET_VERSION=X.Y.Z)"
+  echo "Latest release is v${VERSION}"
+fi
+
+if [[ "$VERSION" == "main" ]]; then
   warn "installing the main branch: unreleased and unverified. Use a release for anything that matters."
   download "${BASE}/archive/refs/heads/main.tar.gz" "$ARCHIVE"
   FETCHED="branch:main"
@@ -158,7 +199,7 @@ else
   if url_ok "$RELEASE_URL"; then
     echo "Downloading release v${VER}…"
     download "$RELEASE_URL" "$ARCHIVE"
-    verify_release "${BASE}/releases/download/v${VER}/SHA256SUMS" "$ARCHIVE"
+    verify_release "$VER" "${BASE}/releases/download/v${VER}/SHA256SUMS" "$ARCHIVE"
     FETCHED="release:v${VER}"
   elif url_ok "$TAG_URL"; then
     warn "v${VER} has no release asset; using the tag's source archive (no checksum available)."
@@ -194,13 +235,20 @@ if ! "$STAGE/koncreet" version >/dev/null 2>&1; then
   die "the downloaded koncreet did not start; your existing install was not touched"
 fi
 
+HAD_INSTALL=0
 if [[ -e "$DEST" ]]; then
+  HAD_INSTALL=1
   rm -rf "$PREV"
   mv "$DEST" "$PREV"
 fi
 if ! mv "$STAGE" "$DEST"; then
-  [[ -e "$PREV" ]] && mv "$PREV" "$DEST"
-  die "could not move the new tree into place; the previous install was restored"
+  if [[ "$HAD_INSTALL" -eq 0 ]]; then
+    die "could not move the new tree into place (this was a first install, nothing to restore)"
+  fi
+  if mv "$PREV" "$DEST"; then
+    die "could not move the new tree into place; the previous install was restored"
+  fi
+  die "could not move the new tree into place and could not restore the previous install; it is at $PREV"
 fi
 
 if [[ -n "$OLD_VER" && "$OLD_VER" != "$NEW_VER" ]]; then
