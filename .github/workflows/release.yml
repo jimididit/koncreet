@@ -120,11 +120,22 @@ jobs:
         run: |
           set -euo pipefail
           VER="$(tr -d '[:space:]' < VERSION)"
+          REPO="${{ github.repository }}"
           DL="$(mktemp -d)"
           # Download what GitHub now serves, not our local copies: the sums must match the
           # published files, and the published tarball must be byte for byte the one we built.
-          gh release download "v${VER}" --repo "${{ github.repository }}" --dir "$DL" \
-            --pattern koncreet.tar.gz --pattern install.sh --pattern SHA256SUMS
-          (cd "$DL" && sha256sum --check SHA256SUMS)
-          cmp koncreet.tar.gz "$DL/koncreet.tar.gz"
-          cmp install.sh "$DL/install.sh"
+          # Chained with && on purpose: inside "if ! verify" bash ignores set -e, so a bare
+          # sequence would only report the status of its last command.
+          verify() {
+            gh release download "v${VER}" --repo "$REPO" --dir "$DL" \
+              --pattern koncreet.tar.gz --pattern install.sh --pattern SHA256SUMS \
+              && (cd "$DL" && sha256sum --check SHA256SUMS) \
+              && cmp koncreet.tar.gz "$DL/koncreet.tar.gz" \
+              && cmp install.sh "$DL/install.sh"
+          }
+          if ! verify; then
+            # Do not leave bad files public, and let a re-run of this workflow publish again.
+            echo "::error::published assets failed verification; deleting release v${VER}"
+            gh release delete "v${VER}" --repo "$REPO" --yes
+            exit 1
+          fi
