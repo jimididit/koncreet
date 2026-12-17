@@ -36,11 +36,8 @@ fi
 # The install dir is replaced wholesale, so refuse anything that is not clearly ours.
 # Resolve it first (".." components and symlinks) so /opt/../etc cannot slip past the list.
 [[ "$DEST" == /* ]] || die "KONCREET_INSTALL_DIR must be an absolute path (got '$DEST')"
-if command -v realpath >/dev/null 2>&1; then
-  DEST="$(realpath -m -- "$DEST")" || die "cannot resolve KONCREET_INSTALL_DIR '$DEST'"
-elif [[ "/$DEST/" == */../* || "/$DEST/" == */./* ]]; then
-  die "KONCREET_INSTALL_DIR must not contain '.' or '..' components (got '$DEST')"
-fi
+command -v realpath >/dev/null 2>&1 || die "need realpath (coreutils)"
+DEST="$(realpath -m -- "$DEST")" || die "cannot resolve KONCREET_INSTALL_DIR '$DEST'"
 DEST="${DEST%/}"
 case "$DEST" in
   "" | / | /bin | /boot | /dev | /etc | /home | /lib | /lib64 | /opt | /proc | /root | /run | /sbin | /srv | /sys | /tmp | /usr | /var \
@@ -52,11 +49,10 @@ PREV="${DEST}.prev"
 
 # Two installers sharing .new/.prev would trample each other (the loser can end up
 # with the old tree nested inside the winner's). One at a time per install dir.
-if command -v flock >/dev/null 2>&1; then
-  mkdir -p "$(dirname "$DEST")"
-  exec 9>"${DEST}.lock"
-  flock -n 9 || die "another koncreet install is already running for $DEST"
-fi
+command -v flock >/dev/null 2>&1 || die "need flock (util-linux) to keep two installs from colliding"
+mkdir -p "$(dirname "$DEST")"
+exec 9>"${DEST}.lock"
+flock -n 9 || die "another koncreet install is already running for $DEST"
 
 # The first release that publishes SHA256SUMS. From here on a missing checksum file is
 # an error, not a warning: older releases simply have none.

@@ -116,6 +116,15 @@ publish_latest() { publish "$@"; printf 'v%s\n' "$1" >"$SRV/latest_tag"; }
 no_releases() { rm -rf "$SRV/releases" "$SRV/latest_tag"; }
 
 run_install() { bash "$ROOT/install.sh"; }
+# path_without TOOL: print a PATH directory holding every system binary except TOOL.
+path_without() {
+  local tool="$1" dir="$WORK/path-without-$1" f
+  mkdir -p "$dir"
+  for f in /usr/bin/* /bin/*; do
+    [[ "${f##*/}" == "$tool" ]] || ln -sf "$(readlink -f "$f")" "$dir/${f##*/}" 2>/dev/null
+  done
+  echo "$dir"
+}
 installed_version() { tr -d '[:space:]' <"$KONCREET_INSTALL_DIR/VERSION" 2>/dev/null; }
 reset_install() { rm -rf "${KONCREET_INSTALL_DIR:?}" "${KONCREET_INSTALL_DIR:?}.prev" "${KONCREET_INSTALL_DIR:?}.new" "${WORK:?}/bin"; }
 
@@ -232,14 +241,20 @@ for bad_dir in /usr /etc / /opt relative/path /opt/../etc /usr/local/bin/.. "$WO
 done
 check "no system dir was moved aside" test ! -e /etc.prev -a ! -e /usr.prev -a ! -e /etc.new -a ! -e /usr.new
 
+echo "== install.sh: required tools are checked, not silently skipped =="
+for tool in flock realpath; do
+  reset_install
+  publish_latest 9.8.0
+  P="$(path_without "$tool")"
+  OUT="$(env PATH="$P" "$(command -v bash)" "$ROOT/install.sh" 2>&1)"; RC=$?
+  check "without $tool the installer refuses" test "$RC" -ne 0
+  check "and names the missing tool" grep -q "need $tool" <<<"$OUT"
+  check "nothing installed without $tool" test ! -e "$KONCREET_INSTALL_DIR"
+done
+
 echo "== install.sh: wget-only machines =="
 if command -v wget >/dev/null 2>&1; then
-  # A PATH holding every system binary except curl, so install.sh takes its wget branches.
-  NOCURL="$WORK/nocurl"
-  mkdir -p "$NOCURL"
-  for f in /usr/bin/* /bin/*; do
-    [[ "${f##*/}" == curl ]] || ln -sf "$(readlink -f "$f")" "$NOCURL/${f##*/}" 2>/dev/null
-  done
+  NOCURL="$(path_without curl)"
   run_install_nocurl() { env PATH="$NOCURL" "$(command -v bash)" "$ROOT/install.sh"; }
   check "the nocurl PATH really has no curl" bash -c "! PATH='$NOCURL' command -v curl"
 
@@ -264,11 +279,13 @@ if command -v wget >/dev/null 2>&1; then
 
   publish 0.2.6 nosums
   OUT="$(KONCREET_VERSION=0.2.6 run_install_nocurl 2>&1)"; RC=$?
-  check "wget: current release without sums is refused (404 seen, not a download error)" grep -q "should publish SHA256SUMS" <<<"$OUT"
+  check "wget: current release without sums is refused" test "$RC" -ne 0
+  check "wget: refused because the 404 was seen (not a download error)" grep -q "should publish SHA256SUMS" <<<"$OUT"
 
   no_releases
   OUT="$(run_install_nocurl 2>&1)"; RC=$?
-  check "wget: no release refuses with the main hint" grep -q "KONCREET_VERSION=main" <<<"$OUT"
+  check "wget: no release is refused" test "$RC" -ne 0
+  check "wget: no release gives the main hint" grep -q "KONCREET_VERSION=main" <<<"$OUT"
 else
   echo "  SKIP: wget not installed"
 fi
