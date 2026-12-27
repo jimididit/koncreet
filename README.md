@@ -21,7 +21,20 @@ sudo koncreet doctor
 sudo koncreet
 ```
 
-Pin a version by passing `KONCREET_VERSION` to `sudo` (`... | sudo KONCREET_VERSION=0.2.6 bash`). Run the same command again to upgrade: the installer checks the download against the release's `SHA256SUMS`, stages the new tree beside the old one, tests that it starts, then swaps it in (the old tree stays at `/opt/koncreet.prev`). Releases before 0.2.6 publish no checksums, so pinning one of those installs with a warning.
+Pin a version by passing `KONCREET_VERSION` to `sudo` (`... | sudo KONCREET_VERSION=0.2.6 bash`). The installer checks the download against the release's `SHA256SUMS`, stages the new tree beside the old one, tests that it starts, then swaps it in (the old tree stays at `/opt/koncreet.prev`). Releases before 0.2.6 publish no checksums, so pinning one of those installs with a warning.
+
+### Upgrade
+
+```bash
+sudo koncreet upgrade              # newest release; shows what changed
+koncreet upgrade --check           # only look (exit 0 up to date, 10 update available, 1 error)
+sudo koncreet upgrade --to X.Y.Z   # a specific newer release
+sudo koncreet upgrade --rollback   # back to the version before the last upgrade
+```
+
+Every upgrade must be signed with a koncreet release key. The private keys are kept offline, the public ones ship in [`lib/release-keys`](lib/release-keys), and a release that is unsigned, altered or older than what you have is refused before anything changes. Upgrading replaces koncreet only: it never re-applies modules or touches your server settings, and nothing checks for updates in the background.
+
+The first install has no key to check against, so it trusts GitHub over HTTPS. Version 0.2.6 and older have no `upgrade` command: run the install command above once to get it. A release cannot be installed with `upgrade` until it has been signed by hand, which can be a little after it is published.
 
 To install unreleased code from `main` (unverified), say so explicitly:
 
@@ -96,12 +109,14 @@ See [`share/koncreet.conf.example`](share/koncreet.conf.example) (`pubkey`, `pub
 ```bash
 bash tests/run.sh
 bash tests/smoke-dry-run.sh
+sudo bash tests/install.sh   # installer, against a local fake release server
+sudo bash tests/upgrade.sh   # koncreet upgrade, with throwaway keys
 # real sshd/sudo/ufw scenarios - rewrites /etc/ssh, so only in a throwaway container:
 docker run --rm -v "$PWD":/k -w /k -e KONCREET_INTEGRATION_OK=1 ubuntu:24.04 bash tests/integration.sh
 shellcheck koncreet install.sh lib/*.sh modules/*.sh
 ```
 
-Version is in [`VERSION`](VERSION). Tag as `v` + that number for a GitHub Release. See [`CHANGELOG.md`](CHANGELOG.md).
+Version is in [`VERSION`](VERSION). Tag as `v` + that number for a GitHub Release, then sign it offline with `packaging/sign-release.ps1` (keys come from `packaging/new-release-key.ps1`). See [`CHANGELOG.md`](CHANGELOG.md).
 
 ## License
 

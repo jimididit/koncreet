@@ -27,6 +27,9 @@ jobs:
       - name: Installer tests
         run: sudo bash tests/install.sh
 
+      - name: Upgrade tests
+        run: sudo bash tests/upgrade.sh
+
       - name: ShellCheck
         run: shellcheck -S error koncreet install.sh lib/*.sh modules/*.sh tests/*.sh
 
@@ -35,6 +38,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # for the build provenance that packaging/sign-release.ps1 checks before signing
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -52,6 +58,18 @@ jobs:
             exit 1
           fi
           echo "Releasing $EXPECTED"
+
+      - name: Check the pinned release keys
+        run: |
+          set -euo pipefail
+          # Without both keys, installs of this release could never verify a later one.
+          for role in primary backup; do
+            openssl pkey -pubin -in "lib/release-keys/${role}.pem" -noout -text | grep -q "prime256v1"
+          done
+          if cmp -s lib/release-keys/primary.pem lib/release-keys/backup.pem; then
+            echo "primary and backup are the same key"
+            exit 1
+          fi
 
       - name: Build release tarball
         run: |
@@ -78,11 +96,32 @@ jobs:
           chmod +x "$STAGE/koncreet/koncreet" "$STAGE/koncreet/install.sh"
           tar -C "$STAGE" -czf koncreet.tar.gz koncreet
           ls -la koncreet.tar.gz install.sh
+          # `koncreet upgrade` in installs already out there stops downloading at 20 MiB.
+          if [[ "$(stat -c %s koncreet.tar.gz)" -gt 20971520 ]]; then
+            echo "koncreet.tar.gz is over the 20 MiB download cap in lib/upgrade.sh"
+            exit 1
+          fi
 
       - name: Checksums
         run: |
           set -euo pipefail
-          sha256sum koncreet.tar.gz install.sh | tee SHA256SUMS
+          # What packaging/sign-release.ps1 signs offline and `koncreet upgrade` verifies.
+          # The first four lines are fixed; clients ignore anything after them.
+          {
+            echo "product=koncreet"
+            echo "version=$(tr -d '[:space:]' < VERSION)"
+            echo "released=$(date -u +%F)"
+            echo "sha256=$(sha256sum koncreet.tar.gz | awk '{ print $1 }')"
+          } | tee koncreet-release.txt
+          sha256sum koncreet.tar.gz install.sh koncreet-release.txt | tee SHA256SUMS
+
+      - name: Build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            koncreet.tar.gz
+            install.sh
+            koncreet-release.txt
 
       - name: Create GitHub Release
         env:
@@ -111,5 +150,6 @@ jobs:
             --notes-file "$NOTES" \
             koncreet.tar.gz \
             install.sh \
+            koncreet-release.txt \
             SHA256SUMS
           rm -f "$NOTES"

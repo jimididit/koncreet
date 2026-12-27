@@ -11,6 +11,9 @@
 #   KONCREET_VERSION      semver (e.g. 0.2.6), "latest" (default), or "main" (unreleased, unverified)
 #   KONCREET_INSTALL_DIR  install root (default /opt/koncreet)
 #   KONCREET_PATH_LINK    PATH symlink (default /usr/local/bin/koncreet)
+#   KONCREET_ARCHIVE      local tarball to install instead of downloading; needs KONCREET_VERSION
+#                         and KONCREET_ARCHIVE_SHA256 (set by `koncreet upgrade` after it has
+#                         verified the release signature)
 #
 # Releases publish a SHA256SUMS file. The tarball is checked against it before anything
 # on disk is replaced. The new tree is staged next to the old one, smoke-tested, then
@@ -209,13 +212,22 @@ echo "koncreet installer → $DEST (version=$VERSION)"
 ARCHIVE="$TMP/koncreet.tar.gz"
 FETCHED=""
 
-if [[ "$VERSION" == "latest" ]]; then
+LOCAL_ARCHIVE="${KONCREET_ARCHIVE:-}"
+if [[ -n "$LOCAL_ARCHIVE" ]]; then
+  [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "KONCREET_ARCHIVE needs KONCREET_VERSION=X.Y.Z"
+  [[ "${KONCREET_ARCHIVE_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || die "KONCREET_ARCHIVE needs KONCREET_ARCHIVE_SHA256"
+  cp -- "$LOCAL_ARCHIVE" "$ARCHIVE" || die "cannot read $LOCAL_ARCHIVE"
+  [[ "$(sha256_of "$ARCHIVE")" == "$KONCREET_ARCHIVE_SHA256" ]] || die "$LOCAL_ARCHIVE does not match KONCREET_ARCHIVE_SHA256. Nothing was installed."
+  FETCHED="local archive, v${VERSION}"
+elif [[ "$VERSION" == "latest" ]]; then
   VERSION="$(latest_tag)" \
     || die "no release found. To install unreleased code from the main branch, run again with KONCREET_VERSION=main (or pin a release with KONCREET_VERSION=X.Y.Z)"
   echo "Latest release is v${VERSION}"
 fi
 
-if [[ "$VERSION" == "main" ]]; then
+if [[ -n "$LOCAL_ARCHIVE" ]]; then
+  : # already checked above
+elif [[ "$VERSION" == "main" ]]; then
   warn "installing the main branch: unreleased and unverified. Use a release for anything that matters."
   download "${BASE}/archive/refs/heads/main.tar.gz" "$ARCHIVE"
   FETCHED="branch:main"
@@ -252,6 +264,9 @@ SRC_ROOT="$(cd "$(dirname "$SRC")" && pwd)"
 [[ -d "$SRC_ROOT/lib" ]] || die "archive missing lib/"
 
 NEW_VER="$(tr -d '[:space:]' <"$SRC_ROOT/VERSION")"
+if [[ -n "$LOCAL_ARCHIVE" && "$NEW_VER" != "$VERSION" ]]; then
+  die "the archive contains koncreet $NEW_VER, not $VERSION. Nothing was installed."
+fi
 OLD_VER=""
 [[ -f "$DEST/VERSION" ]] && OLD_VER="$(tr -d '[:space:]' <"$DEST/VERSION")"
 
@@ -304,6 +319,13 @@ if [[ ! -x "$LINK" ]]; then
   exit 1
 fi
 
+# `koncreet upgrade` prints its own summary.
+[[ -z "$LOCAL_ARCHIVE" ]] || exit 0
+
 echo
 echo "Ready. Run:  sudo koncreet"
-echo "Upgrade later with the same one-liner (stages, checks and swaps $DEST)."
+if [[ -f "$DEST/lib/upgrade.sh" ]]; then
+  echo "Upgrade later with:  sudo koncreet upgrade"
+else
+  echo "Upgrade later with the same one-liner (stages, checks and swaps $DEST)."
+fi

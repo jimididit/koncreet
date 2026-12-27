@@ -27,6 +27,8 @@ source "$KONCREET_ROOT/lib/sshd.sh"
 source "$KONCREET_ROOT/lib/config.sh"
 # shellcheck source=lib/doctor.sh
 source "$KONCREET_ROOT/lib/doctor.sh"
+# shellcheck source=lib/upgrade.sh
+source "$KONCREET_ROOT/lib/upgrade.sh"
 # shellcheck source=modules/baseline.sh
 source "$KONCREET_ROOT/modules/baseline.sh"
 # shellcheck source=modules/firewall.sh
@@ -77,6 +79,9 @@ Commands:
   apply                        Apply modules from --config (or defaults)
   menu                         Interactive menu (default)
   uninstall [--purge]          Remove PATH link + /opt install (optional undo modules)
+  upgrade [--to X.Y.Z]         Upgrade koncreet itself to a newer signed release
+  upgrade --check              Only look for a newer release (exit 10 if there is one)
+  upgrade --rollback           Swap back to the version before the last upgrade
 
   baseline apply [--user NAME] [--timezone TZ] [--pubkey KEY|--pubkey-file FILE]
   baseline status | undo
@@ -704,6 +709,7 @@ main() {
     self-install) cmd_self_install ;;
     self-uninstall) cmd_self_uninstall ;;
     uninstall) cmd_uninstall "$@" ;;
+    upgrade) cmd_upgrade "$@" ;;
     baseline|firewall|fail2ban|sheriff|updates|ssh)
       dispatch_module "$cmd" "$@"
       ;;
