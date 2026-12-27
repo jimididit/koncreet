@@ -24,6 +24,9 @@ jobs:
       - name: Installer tests (checksums, atomic swap, local fake release server)
         run: sudo bash tests/install.sh
 
+      - name: Upgrade tests (signatures, replay, rollback, throwaway keys)
+        run: sudo bash tests/upgrade.sh
+
       - name: ShellCheck
         run: shellcheck -S error koncreet install.sh lib/*.sh modules/*.sh tests/*.sh
 

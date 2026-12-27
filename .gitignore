@@ -18,6 +18,8 @@ koncreet.log
 *.log
 *.koncreet.bak
 *.koncreet-password
+*.pfx
+*.sig
 /root/*.koncreet-password
 
 # Local apply config (keep share/koncreet.conf.example tracked)

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- upgrade: new `koncreet upgrade` replaces the installed koncreet with a newer release, shows what changed, and never touches server settings. `--check` only looks (exit 10 when there is an update, no root needed), `--to X.Y.Z` picks a release, `--rollback` swaps back to the previous version. 0.2.6 and older need the install one-liner once to get this command
+- upgrade: a release is only accepted when its statement (version, date, tarball SHA-256) is signed with one of the two koncreet release keys in `lib/release-keys`, whose private halves are kept offline. Unsigned, altered, older or replayed releases are refused before anything changes
+- release: publishes `koncreet-release.txt` (the statement that gets signed) and build provenance; `packaging/new-release-key.ps1` makes the keys and `packaging/sign-release.ps1` checks and signs a published release
+- install.sh: can install a local tarball with a given SHA-256 (`KONCREET_ARCHIVE`, used by `koncreet upgrade`)
+- tests: `tests/upgrade.sh` covers signatures, replay, tampering, rollback and the signing scripts with throwaway keys
+
 ## 0.2.6
 
 - release: the workflow publishes `SHA256SUMS` (tarball and `install.sh`) with every release
