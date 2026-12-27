@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.6
+
 - release: the workflow publishes `SHA256SUMS` (tarball and `install.sh`) with every release
 - install.sh: verifies the tarball against the release's `SHA256SUMS` before installing; a mismatch or an unreadable checksum file stops the install. From 0.2.6 on a release without `SHA256SUMS` is refused, and so is falling back to the tag's source archive; releases before that have no checksums, so those install with a warning
 - install.sh: `latest` is resolved to a concrete release tag first, so the tarball and its checksums always come from the same release; only one installer runs at a time per install dir (`flock`, required: the installer stops with "need flock" rather than skipping the lock; `realpath` is required too); the wget fallback is HTTPS-only too
