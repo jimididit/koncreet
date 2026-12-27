@@ -71,6 +71,7 @@ foreach ($role in $roles) {
     if ($given -and $given.Length -lt $MinimumPassword) { throw "The $role password is shorter than $MinimumPassword characters." }
     $passwords[$role] = if ($given) { $given } else { Read-NewPassword $role }
 }
+if (Test-SamePassword $passwords['primary'] $passwords['backup']) { throw 'The primary and backup keys need different passwords. Nothing was written.' }
 
 New-Item -ItemType Directory -Force -Path $folder | Out-Null
 $written = @()

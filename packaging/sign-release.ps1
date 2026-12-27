@@ -50,8 +50,9 @@ try {
     }
     $bytes = [IO.File]::ReadAllBytes($statement)
     $text = [Text.Encoding]::ASCII.GetString($bytes)
-    # Same strict layout the client checks: LF line endings, these four lines, in this order.
-    $layout = '\Aproduct=koncreet\nversion=([0-9]+\.[0-9]+\.[0-9]+)\nreleased=[0-9]{4}-[0-9]{2}-[0-9]{2}\nsha256=([0-9a-f]{64})\n'
+    # Exactly what release.yml writes: LF line endings, these four lines, nothing after them. Clients ignore extra
+    # lines, but nothing unexpected gets signed: a new field has to be added here as well.
+    $layout = '\Aproduct=koncreet\nversion=([0-9]+\.[0-9]+\.[0-9]+)\nreleased=[0-9]{4}-[0-9]{2}-[0-9]{2}\nsha256=([0-9a-f]{64})\n\z'
     if ($text -cnotmatch $layout) { throw 'koncreet-release.txt does not have the expected layout; not signing.' }
     $statedVersion = $Matches[1]
     $statedHash = $Matches[2]

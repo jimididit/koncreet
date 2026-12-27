@@ -40,7 +40,7 @@ cat >"$FAKE_TREE/CHANGELOG.md" <<'MD'
 
 - new in nine one
 
-## 9.0.0
+## 9.0.0 (2026-01-01)
 
 - new in nine zero
 MD
@@ -251,18 +251,23 @@ if command -v pwsh >/dev/null 2>&1; then
   mkdir -p "$WORK/ps/lib/release-keys"
   cp -a "$ROOT/packaging" "$WORK/ps/"
   cat >"$WORK/ps/make.ps1" <<'PS'
-param([string]$Out)
+param([string]$Out, [string]$BackupRole = 'backup')
 $ErrorActionPreference = 'Stop'
-$p = ConvertTo-SecureString 'throwaway-test-password' -AsPlainText -Force
-& "$PSScriptRoot/packaging/new-release-key.ps1" -OutputFolder $Out -PrimaryPassword $p -BackupPassword $p
+$p = ConvertTo-SecureString 'throwaway-test-primary' -AsPlainText -Force
+$b = ConvertTo-SecureString "throwaway-test-$BackupRole" -AsPlainText -Force
+& "$PSScriptRoot/packaging/new-release-key.ps1" -OutputFolder $Out -PrimaryPassword $p -BackupPassword $b
 PS
   cat >"$WORK/ps/sign.ps1" <<'PS'
-param([string]$Version, [string]$Key, [string]$Statement)
+param([string]$Version, [string]$Role, [string]$Statement)
 $ErrorActionPreference = 'Stop'
-$p = ConvertTo-SecureString 'throwaway-test-password' -AsPlainText -Force
+$p = ConvertTo-SecureString "throwaway-test-$Role" -AsPlainText -Force
+$Key = "$PSScriptRoot/keys/koncreet-release-key-$Role.pfx"
 & "$PSScriptRoot/packaging/sign-release.ps1" -Version $Version -KeyPath $Key -StatementPath $Statement -Password $p
 PS
-  ps_sign() { pwsh -NoProfile -File "$WORK/ps/sign.ps1" "$1" "$WORK/ps/keys/koncreet-release-key-$2.pfx" "$(rel "$3")/koncreet-release.txt"; }
+  ps_sign() { pwsh -NoProfile -File "$WORK/ps/sign.ps1" "$1" "$2" "$(rel "$3")/koncreet-release.txt"; }
+  OUT="$(pwsh -NoProfile -File "$WORK/ps/make.ps1" "$WORK/ps/samepw" primary 2>&1)"; RC=$?
+  check "new-release-key.ps1 refuses one password for both keys" test "$RC" -ne 0
+  check "and writes no keys" test ! -e "$WORK/ps/samepw"
   OUT="$(pwsh -NoProfile -File "$WORK/ps/make.ps1" "$WORK/ps/keys" 2>&1)"; RC=$?
   check "new-release-key.ps1 makes the keys" test "$RC" -eq 0
   OUT="$(pwsh -NoProfile -File "$WORK/ps/make.ps1" "$WORK/ps/keys" 2>&1)"; RC=$?
@@ -276,6 +281,10 @@ PS
   cp "$WORK/ps/keys"/*.pem "$WORK/ps/lib/release-keys/"
   OUT="$(ps_sign 9.2.0 primary 9.1.0 2>&1)"; RC=$?
   check "sign-release.ps1 refuses a statement for another version" test "$RC" -ne 0
+  echo "extra=line" >>"$(rel 9.1.0)/koncreet-release.txt"
+  OUT="$(ps_sign 9.1.0 primary 9.1.0 2>&1)"; RC=$?
+  check "sign-release.ps1 refuses extra lines after the statement" grep -q "expected layout" <<<"$OUT"
+  check "and signs nothing" test ! -e "$(rel 9.1.0)/koncreet-release.txt.sig"
 
   cp "$WORK/ps/keys"/*.pem "$FAKE_TREE/lib/release-keys/"
   start_at 9.0.0

@@ -96,6 +96,11 @@ jobs:
           chmod +x "$STAGE/koncreet/koncreet" "$STAGE/koncreet/install.sh"
           tar -C "$STAGE" -czf koncreet.tar.gz koncreet
           ls -la koncreet.tar.gz install.sh
+          # `koncreet upgrade` in installs already out there stops downloading at 20 MiB.
+          if [[ "$(stat -c %s koncreet.tar.gz)" -gt 20971520 ]]; then
+            echo "koncreet.tar.gz is over the 20 MiB download cap in lib/upgrade.sh"
+            exit 1
+          fi
 
       - name: Checksums
         run: |

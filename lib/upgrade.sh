@@ -27,6 +27,8 @@ upgrade_newer() {
 }
 
 # upgrade_fetch URL OUT: 0 fetched, 1 not published (HTTP 404), 2 any other failure.
+# The size cap (20 MiB) keeps an untrusted host from filling the disk. The release workflow
+# refuses to publish a tarball over it, since installs in the field could not fetch that.
 upgrade_fetch() {
   local url="$1" out="$2" rc=0
   if command -v curl >/dev/null 2>&1; then
@@ -128,7 +130,7 @@ upgrade_print_changes() {
   local file="$1" from="$2"
   [[ -f "$file" ]] || return 0
   awk -v from="$from" '
-    $0 == "## " from { exit }
+    $1 == "##" && $2 == from { exit }
     /^## [0-9]/ { on = 1 }
     on { print }
   ' "$file"

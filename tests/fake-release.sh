@@ -60,16 +60,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             super().do_HEAD()
 
 os.chdir(sys.argv[1])
-http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[2])), Handler).serve_forever()
+# Port 0: the kernel picks a free one, already bound, so nothing can take it in between.
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+with open(sys.argv[2] + ".tmp", "w") as f:
+    f.write(str(server.server_address[1]))
+os.rename(sys.argv[2] + ".tmp", sys.argv[2])
+server.serve_forever()
 PY
 
-PORT="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-python3 "$WORK/server.py" "$SRV" "$PORT" >/dev/null 2>&1 &
+python3 "$WORK/server.py" "$SRV" "$WORK/port" >/dev/null 2>&1 &
 SERVER_PID=$!
-for _ in $(seq 1 50); do
-  curl -fsS "http://127.0.0.1:$PORT/releases" >/dev/null 2>&1 && break
+for _ in $(seq 1 100); do
+  [[ -s "$WORK/port" ]] && break
   sleep 0.1
 done
+PORT="$(cat "$WORK/port" 2>/dev/null)"
+curl -fsS "http://127.0.0.1:$PORT/releases" >/dev/null 2>&1 || { echo "the fake release server did not start" >&2; exit 2; }
 
 export KONCREET_DOWNLOAD_BASE="http://127.0.0.1:$PORT"
 export KONCREET_ALLOW_HTTP=1
@@ -98,7 +104,7 @@ publish() {
   rm -rf "$dir"
   mkdir -p "$dir"
   make_tarball "$ver" "$dir/koncreet.tar.gz" "$([[ "$mode" == broken ]] && echo 1)"
-  cp "$ROOT/install.sh" "$dir/install.sh"
+  cp "${FAKE_TREE:-$ROOT}/install.sh" "$dir/install.sh"
   case "$mode" in
     nosums) ;;
     badsums) printf '%s  other.tar.gz\n' "$(printf x | sha256sum | awk '{print $1}')" >"$dir/SHA256SUMS" ;;
